@@ -1,6 +1,6 @@
-torch==2.4.0
-transformers==4.44.0
-sentence-transformers==3.0.1
-pydantic==2.8.2
-fastapi==0.112.0
-uvicorn==0.30.5
+torch==2.15.0
+transformers==5.26.0
+sentence-transformers==6.3.0
+pydantic==2.14.4
+fastapi==0.165.1
+uvicorn==0.55.0
