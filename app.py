@@ -6,7 +6,8 @@ from crossencoder import CrossEncoderRanker, CrossEncoderInput
 from meta import Meta
 
 
-app = FastAPI()
+# Weaviate's reranker client sends requests without a Content-Type header.
+app = FastAPI(strict_content_type=False)
 cross_encoder = CrossEncoderRanker # not sure what the style convention is with this
 meta_config : Meta
 logger = getLogger('uvicorn')

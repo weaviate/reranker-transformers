@@ -1,3 +1,4 @@
+import json
 import unittest
 import requests
 import time
@@ -81,6 +82,17 @@ class SmokeTest(unittest.TestCase):
         self.assertTrue(resBody['scores'][0]['score'] != 0)
         self.assertTrue(resBody['scores'][1]['score'] != 0)
         self.assertTrue(resBody['scores'][2]['score'] != 0)
+
+    def testRerankWithoutContentType(self):
+        url = 'http://localhost:8000/rerank'
+        documents = ["Weaviate is a AI-first database.", "SpaceX is a global company that does projects for NASA"]
+        # Same body and headers as Weaviate's reranker client.
+        body = json.dumps({'query': 'What is Weaviate?', 'documents': documents, 'property': ''})
+        res = requests.post(url, data=body, headers={'Content-Type': None})
+        resBody = res.json()
+
+        self.assertEqual(200, res.status_code)
+        self.assertEqual(len(resBody['scores']), len(documents))
 
 
 if __name__ == "__main__":
