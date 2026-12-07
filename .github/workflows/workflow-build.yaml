@@ -3,27 +3,33 @@ on:
 
 jobs:
   build-image:
-    name: Build image
-    runs-on: ubicloud-standard-8
+    name: Build image (${{ matrix.model.name }}, ${{ matrix.platform.arch }})
+    # Each platform builds on a native runner: torch crashes under QEMU emulation.
+    runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
       id-token: write  # Docker Hub OIDC login
     strategy:
       matrix:
-        include:
-          - model_name: cross-encoder/ms-marco-MiniLM-L-6-v2
-            model_tag_name: cross-encoder-ms-marco-MiniLM-L-6-v2
-          - model_name: cross-encoder/ms-marco-TinyBERT-L-2-v2
-            model_tag_name: cross-encoder-ms-marco-TinyBERT-L-2-v2
-          - model_name: cross-encoder/ms-marco-MiniLM-L-2-v2
-            model_tag_name: cross-encoder-ms-marco-MiniLM-L-2-v2
-          - model_name: BAAI/bge-reranker-v2-m3
-            model_tag_name: baai-bge-reranker-v2-m3
+        model:
+          - name: cross-encoder/ms-marco-MiniLM-L-6-v2
+            tag_name: cross-encoder-ms-marco-MiniLM-L-6-v2
+          - name: cross-encoder/ms-marco-TinyBERT-L-2-v2
+            tag_name: cross-encoder-ms-marco-TinyBERT-L-2-v2
+          - name: cross-encoder/ms-marco-MiniLM-L-2-v2
+            tag_name: cross-encoder-ms-marco-MiniLM-L-2-v2
+          - name: BAAI/bge-reranker-v2-m3
+            tag_name: baai-bge-reranker-v2-m3
+        platform:
+          - arch: amd64
+            runner: ubicloud-standard-8
+          - arch: arm64
+            runner: ubicloud-standard-8-arm
     env:
       LOCAL_REPO: reranker-transformers
       REMOTE_REPO: semitechnologies/reranker-transformers
-      MODEL_NAME: ${{matrix.model_name}}
-      MODEL_TAG_NAME: ${{matrix.model_tag_name}}
+      MODEL_NAME: ${{ matrix.model.name }}
+      MODEL_TAG_NAME: ${{ matrix.model.tag_name }}
     steps:
       - uses: actions/checkout@v3
       - uses: ./.github/actions/free-disk-space
@@ -47,16 +53,32 @@ jobs:
         with:
           namespace: semitechnologies
           connection-id: ${{ secrets.DOCKERHUB_OIDC_PUSH_CONNECTIONID }}
-      - name: Deploy
+      - name: Push by digest
         if: ${{ !github.event.pull_request.head.repo.fork && startsWith(github.ref, 'refs/tags') }}
-        run: |
-          cicd/docker_push.sh
+        env:
+          DIGEST_DIR: ${{ runner.temp }}/digests
+        run: cicd/docker_push.sh
+      - name: Upload digest
+        if: ${{ !github.event.pull_request.head.repo.fork && startsWith(github.ref, 'refs/tags') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.model.tag_name }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
   build-custom-image:
-    name: Build custom image
-    runs-on: ubuntu-latest
+    name: Build custom image (${{ matrix.platform.arch }})
+    runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
       id-token: write  # Docker Hub OIDC login
+    strategy:
+      matrix:
+        platform:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     env:
       LOCAL_REPO: reranker-transformers
       REMOTE_REPO: semitechnologies/reranker-transformers
@@ -80,6 +102,42 @@ jobs:
         with:
           namespace: semitechnologies
           connection-id: ${{ secrets.DOCKERHUB_OIDC_PUSH_CONNECTIONID }}
-      - name: Deploy
+      - name: Push by digest
         if: ${{ !github.event.pull_request.head.repo.fork && startsWith(github.ref, 'refs/tags') }}
+        env:
+          DIGEST_DIR: ${{ runner.temp }}/digests
         run: cicd/docker_push_custom_base.sh
+      - name: Upload digest
+        if: ${{ !github.event.pull_request.head.repo.fork && startsWith(github.ref, 'refs/tags') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-custom-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+  merge-images:
+    name: Merge multi-arch images
+    needs: [build-image, build-custom-image]
+    if: ${{ !github.event.pull_request.head.repo.fork && startsWith(github.ref, 'refs/tags') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # Docker Hub OIDC login
+    env:
+      REMOTE_REPO: semitechnologies/reranker-transformers
+    steps:
+      - uses: actions/checkout@v3
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: ${{ runner.temp }}/digests
+      - name: Login to Docker Hub for push
+        uses: ./.github/actions/docker-login-oidc
+        with:
+          namespace: semitechnologies
+          connection-id: ${{ secrets.DOCKERHUB_OIDC_PUSH_CONNECTIONID }}
+      - name: Merge and push tags
+        env:
+          DIGESTS_ROOT: ${{ runner.temp }}/digests
+        run: cicd/docker_merge.sh
